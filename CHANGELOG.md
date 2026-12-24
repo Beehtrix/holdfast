@@ -45,6 +45,9 @@ is cut, named and published is in
 - After a private-key header nothing closed, a key line inside a longer line is
   masked when output pauses just after it; `read_output` and `holdfast watch`
   returned it raw if they read at that moment.
+- An invalid regex passed to `wait_for_pattern` or `send_input(wait_for:)` no
+  longer echoes the whole pattern into the `invalid_params` message; the pattern
+  is clipped and the reason kept ([#328]).
 
 ## [0.0.8] — 2026-09-28 (Dowel)
 
@@ -716,3 +719,4 @@ residuals that are known and accepted.
 [#274]: https://github.com/Sertelegger/holdfast/issues/274
 [#276]: https://github.com/Sertelegger/holdfast/issues/276
 [#282]: https://github.com/Sertelegger/holdfast/issues/282
+[#328]: https://github.com/Sertelegger/holdfast/issues/328

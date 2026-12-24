@@ -4,6 +4,7 @@
 use super::envelope::{self, Status};
 use super::{caller, detection, offload, schema, HoldfastServer};
 use crate::audit::RedactionMode;
+use crate::detect::patterns::{echoed, first_line};
 use crate::detect::{
     detect_shell, DetectionConfig, InteractionMode, PatternSet, PromptPattern, Shell,
     DEFAULT_SETTLE_THRESHOLD_MS,
@@ -140,11 +141,27 @@ fn resolve_wait_timeout(requested: Option<u64>) -> (Duration, Option<u64>) {
 /// channel. The size limit bounds compilation of a pathological pattern;
 /// without it a caller can make the server allocate for as long as it
 /// likes before the first byte is ever scanned.
+///
+/// **`regex::Error`'s Display prints the entire caller pattern** with a
+/// caret diagram, and this message lands in the MCP transcript, so the
+/// pattern is clipped and the error reduced to its first line — the same
+/// shape `PatternSet::build` uses for `prompt_patterns`, which `brief`
+/// bounds at the envelope boundary. This site builds its own `ErrorData`
+/// and bypasses `from_error`, so the clip has to happen here too (GH #328).
 fn compile_pattern(pattern: &str) -> Result<regex::bytes::Regex, ErrorData> {
     regex::bytes::RegexBuilder::new(pattern)
         .size_limit(1 << 20)
         .build()
-        .map_err(|e| ErrorData::invalid_params(format!("pattern is not a valid regex: {e}"), None))
+        .map_err(|e| {
+            ErrorData::invalid_params(
+                format!(
+                    "pattern is not a valid regex: {}: {}",
+                    echoed(pattern),
+                    first_line(&e.to_string())
+                ),
+                None,
+            )
+        })
 }
 
 /// The `timeout` envelope for a write that never reached the child.
@@ -7587,5 +7604,45 @@ mod tests {
             "only the bash session that started keeps a file"
         );
         kill_everything(&server).await;
+    }
+
+    /// GH #328: a rejected `wait_for_pattern`/`send_input(wait_for:)` regex
+    /// must not echo the whole caller pattern into the transcript.
+    ///
+    /// `envelope::from_error` bounds `start_session`'s `prompt_patterns`
+    /// through `brief`, but `compile_pattern` builds its own
+    /// `invalid_params` message from `regex::Error`'s Display, which prints
+    /// the entire pattern plus a caret diagram. A malformed 200 KB pattern
+    /// therefore put a 200 KB message into the MCP transcript.
+    #[test]
+    fn an_invalid_regex_pattern_is_bounded_in_the_invalid_params_error() {
+        let huge = "(".repeat(200_000);
+        let err = compile_pattern(&huge).expect_err("an unclosed group is not a valid regex");
+        assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        let msg = &err.message;
+        assert!(
+            msg.chars().count() < 400,
+            "{} chars reached the transcript",
+            msg.chars().count()
+        );
+        assert!(!msg.contains('\n'), "the message is one line: {msg}");
+        // Clipped, not dropped: the head still identifies the pattern, and
+        // the reason survives the clip.
+        assert!(
+            msg.contains("((((("),
+            "the pattern is unidentifiable: {msg}"
+        );
+        assert!(
+            msg.contains("unclosed") || msg.contains("regex parse error"),
+            "the reason was lost: {msg}"
+        );
+        // A small, real pattern still names itself and says what was wrong.
+        let small = compile_pattern("(unclosed").expect_err("still an invalid regex");
+        assert!(small.message.contains("(unclosed"), "{}", small.message);
+        assert!(
+            small.message.contains("regex parse error"),
+            "{}",
+            small.message
+        );
     }
 }

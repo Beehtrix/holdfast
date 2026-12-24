@@ -57,12 +57,13 @@ const PATTERN_SIZE_LIMIT: usize = 64 * 1024;
 
 /// How much of a rejected pattern is echoed back in the error.
 ///
-/// `start_session(prompt_patterns:)` takes these straight off the wire, so
-/// the string is whatever the agent sent. Echoed whole, a 200 KB regex
-/// produced a 200,044-byte `invalid_params` message — measured — which
-/// lands in the MCP transcript and stays there for the rest of the
-/// conversation. The *reason* is the actionable half of the message, so
-/// the pattern is clipped rather than the message.
+/// `start_session(prompt_patterns:)`, `wait_for_pattern` and
+/// `send_input(wait_for:)` take these straight off the wire, so the string
+/// is whatever the agent sent. Echoed whole, a 200 KB regex produced a
+/// 200,044-byte `invalid_params` message — measured — which lands in the
+/// MCP transcript and stays there for the rest of the conversation. The
+/// *reason* is the actionable half of the message, so the pattern is
+/// clipped rather than the message.
 const ECHOED_PATTERN_MAX: usize = 120;
 
 /// A caller-supplied pattern: `start_session(prompt_patterns: [...])` and
@@ -206,7 +207,11 @@ impl PatternSet {
 
 /// `regex::Error`'s Display is a multi-line diagram; only the first line
 /// belongs in an MCP error message.
-fn first_line(s: &str) -> String {
+///
+/// Shared with `mcp::tools::compile_pattern`, which reports an invalid
+/// `wait_for_pattern`/`send_input(wait_for:)` regex through the same
+/// `invalid_params` channel.
+pub(crate) fn first_line(s: &str) -> String {
     s.lines()
         .next()
         .unwrap_or("invalid regex")
@@ -219,7 +224,7 @@ fn first_line(s: &str) -> String {
 /// Naming the pattern matters — a caller that sent several cannot act on
 /// "one of them is invalid" — so the identifying head is kept rather than
 /// the whole thing dropped.
-fn echoed(pattern: &str) -> String {
+pub(crate) fn echoed(pattern: &str) -> String {
     if pattern.chars().count() <= ECHOED_PATTERN_MAX {
         return pattern.to_string();
     }
